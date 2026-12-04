@@ -1,4 +1,5 @@
 from django.urls import path
+
 from retail_chain.views import (
     CreateChain,
     CreateProduct,

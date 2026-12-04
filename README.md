@@ -1,5 +1,8 @@
 # Retail Chain
 
+[![CI](https://github.com/GGeo-oeGG/RETAIL_CHAIN/actions/workflows/ci.yml/badge.svg)](https://github.com/GGeo-oeGG/RETAIL_CHAIN/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 **RETAIL_CHAIN** — backend-приложение на Django REST Framework для управления сетью продажи электроники: товары, участники торговой сети (от завода до продавца), их иерархия, привязка товаров и учёт задолженности.
 
 Проект предоставляет REST API, административную панель Django, JWT-аутентификацию и интерактивную документацию OpenAPI (Swagger/ReDoc).
@@ -26,12 +29,12 @@
 - CRUD для **продуктов** (`Product`) и **звеньев торговой сети** (`ChainLink`).
 - Иерархия участников сети через самоссылающийся внешний ключ `ChainLink.level` (завод → дистрибьютор → продавец и т. д.).
 - Связь «многие ко многим» между участниками сети и продуктами.
-- **Soft Delete** для продуктов и участников сети: запись помечается `is_deleted=True`, скрывается из API и может быть восстановлена отдельным эндпоинтом.
+- **Soft Delete** для продуктов, участников сети и пользователей: запись помечается `is_deleted=True`, скрывается из API и может быть восстановлена отдельным эндпоинтом (пользователь при удалении ещё и деактивируется).
 - Учёт задолженности участника (`where_my_money`) и массовое действие в админ-панели «Задолженность снята!».
 - Кастомная модель пользователя с авторизацией по **email**.
 - Аутентификация по **JWT** (SimpleJWT): access-токен на 15 минут, refresh-токен на 1 день.
 - Доступ к API — только активным сотрудникам (`is_active=True` и `is_employer=True`).
-- Фильтрация списков по `name`, пагинация `limit/offset`.
+- Фильтрация списков по `name` (а участников сети — ещё и по `city`), пагинация `limit/offset`.
 - Административная панель с поиском, фильтрами и действиями.
 - OpenAPI-схема и документация Swagger/ReDoc.
 - Команда заполнения БД тестовыми данными.
@@ -42,7 +45,7 @@
 
 | Компонент | Назначение |
 |---|---|
-| **Python 3.13+** (рекомендуется 3.14) | Язык разработки |
+| **Python 3.13** | Язык разработки |
 | **Django 5.2** | Веб-фреймворк |
 | **Django REST Framework 3.16** | REST API |
 | **djangorestframework-simplejwt** | JWT-аутентификация |
@@ -52,9 +55,8 @@
 | **PostgreSQL + psycopg2-binary** | База данных |
 | **environs / python-dotenv** | Загрузка настроек из `.env` |
 | **uv** | Управление зависимостями и виртуальным окружением |
-| **Ruff** | Линтер (конфигурация в `pyproject.toml`) |
-
-> В зависимостях также объявлены `redis` и `pillow`, но в текущей версии кода они не используются. `HOST_NAME` и `REDIS_LOCATION` из `.env.sample` в настройках не читаются.
+| **Ruff** | Линтер (dev-зависимость, конфигурация в `pyproject.toml`) |
+| **GitHub Actions** | CI: Ruff + тесты с PostgreSQL |
 
 ---
 
@@ -85,10 +87,12 @@
 │   └── management/commands/add_all_data.py
 ├── logs/                   # Файл логов (logs/debug.log)
 ├── static/
+├── .github/workflows/      # CI: линтер и тесты
 ├── manage.py
 ├── pyproject.toml          # Зависимости и настройки Ruff
 ├── uv.lock
 ├── .env.sample             # Шаблон переменных окружения
+├── LICENSE
 └── README.md
 ```
 
@@ -124,7 +128,7 @@ erDiagram
 
     PRODUCT {
         bigint id PK
-        varchar name "unique"
+        varchar name "unique among active"
         text description
         varchar preview
         numeric price
@@ -135,7 +139,7 @@ erDiagram
 
     CHAIN_LINK {
         bigint id PK
-        varchar name "unique"
+        varchar name "unique among active"
         bigint person_id FK
         bigint level_id FK
         varchar email
@@ -167,14 +171,12 @@ erDiagram
 | `last_login` | `timestamptz` | NULL | Последний вход |
 | `is_superuser` | `boolean` | NOT NULL, default `false` | Суперпользователь |
 | `username` | `varchar(150)` | NOT NULL, UNIQUE | Логин |
-| `first_name` | `varchar(150)` | NOT NULL | Имя |
-| `last_name` | `varchar(150)` | NOT NULL | Фамилия |
 | `email` | `varchar(254)` | NOT NULL, UNIQUE | Email (используется для входа) |
 | `is_staff` | `boolean` | NOT NULL, default `false` | Доступ в админ-панель |
 | `is_active` | `boolean` | NOT NULL, default `true` | Активность учётной записи |
 | `date_joined` | `timestamptz` | NOT NULL | Дата регистрации |
 | `full_name` | `varchar(150)` | NOT NULL | Полное имя |
-| `phone_number` | `varchar` | NULL | Телефон |
+| `phone_number` | `varchar(32)` | NULL | Телефон |
 | `is_employer` | `boolean` | NOT NULL, default `false` | Признак сотрудника (доступ к API) |
 | `created_at` | `timestamptz` | NOT NULL | Создан |
 | `updated_at` | `timestamptz` | NOT NULL | Изменён |
@@ -182,12 +184,14 @@ erDiagram
 
 Связи: `groups` → `auth_group`, `user_permissions` → `auth_permission` (многие ко многим).
 
+> Наследуемые от `AbstractUser` поля `first_name` и `last_name` отключены — вместо них используется одно поле `full_name`.
+
 ### `product` — продукты
 
 | Поле | Тип | Ограничения | Описание |
 |---|---|---|---|
 | `id` | `bigint` | PK | Идентификатор |
-| `name` | `varchar` | NOT NULL, UNIQUE | Название продукта |
+| `name` | `varchar(255)` | NOT NULL, UNIQUE среди активных | Название продукта |
 | `description` | `text` | NULL | Описание |
 | `preview` | `varchar(200)` | NULL | Ссылка на изображение |
 | `price` | `numeric(8,2)` | NOT NULL, default `0` | Цена |
@@ -200,7 +204,7 @@ erDiagram
 | Поле | Тип | Ограничения | Описание |
 |---|---|---|---|
 | `id` | `bigint` | PK | Идентификатор |
-| `name` | `varchar(150)` | NOT NULL, UNIQUE | Название участника |
+| `name` | `varchar(150)` | NOT NULL, UNIQUE среди активных | Название участника |
 | `person_id` | `bigint` | NULL, FK → `custom_user.id`, `ON DELETE SET NULL` | Представитель |
 | `level_id` | `bigint` | NULL, FK → `chain_link.id`, `ON DELETE SET NULL` | Родительский уровень (иерархия) |
 | `email` | `varchar(254)` | NULL | Email |
@@ -222,6 +226,8 @@ erDiagram
 | `product_id` | `bigint` | FK → `product.id`, NOT NULL |
 
 Уникальное ограничение: `(chainlink_id, product_id)`.
+
+> Для `product.name` и `chain_link.name` используются частичные уникальные индексы: уникальность действует только среди записей с `is_deleted=False`. Это позволяет повторно использовать имя после soft delete. `price` и `where_my_money` не могут быть отрицательными.
 
 ### Служебные таблицы Django
 
@@ -290,9 +296,9 @@ Authorization: Bearer <access_token>
 | `DELETE` | `/retail_chain/product_delete/{id}/` | Сотрудник | Soft delete (`is_deleted=True`) |
 | `PUT`, `PATCH` | `/retail_chain/product_restore/{id}/` | Сотрудник | Восстановление (`is_deleted=False`) |
 
-Поля продукта в API: `name`, `description`, `price`, `created_at`, `updated_at`, `is_deleted`. Поле `preview` в сериализатор не включено.
+Поля продукта в API: `name`, `description`, `preview`, `price`, `created_at`, `updated_at`, `is_deleted`.
 
-> Для частичного обновления используйте `PATCH`. `PUT` требует передачи полного набора обязательных полей — в частности, `name`.
+> Для частичного обновления используйте `PATCH`. `PUT` требует передачи полного набора обязательных полей — в частности, `name`. Поле `is_deleted` доступно только для чтения: удаление и восстановление выполняются отдельными эндпоинтами.
 
 #### Участники торговой сети
 
@@ -301,11 +307,16 @@ Authorization: Bearer <access_token>
 | `POST` | `/retail_chain/chain_create/` | Сотрудник | Создание участника |
 | `PUT`, `PATCH` | `/retail_chain/chain_update/{id}/` | Сотрудник | Изменение (только неудалённые) |
 | `GET` | `/retail_chain/chain_info/{id}/` | Сотрудник | Детали (только неудалённые) |
-| `GET` | `/retail_chain/chain_list/` | Сотрудник | Список (только неудалённые), фильтр `?name=` |
+| `GET` | `/retail_chain/chain_list/` | Сотрудник | Список (только неудалённые), фильтры `?name=`, `?city=` |
 | `DELETE` | `/retail_chain/chain_delete/{id}/` | Сотрудник | Soft delete (`is_deleted=True`) |
 | `PUT`, `PATCH` | `/retail_chain/chain_restore/{id}/` | Сотрудник | Восстановление (`is_deleted=False`) |
 
-Поля участника в API: `name`, `person`, `level`, `email`, `city`, `product` (массив ID продуктов), `where_my_money`, `created_at`, `is_deleted`.
+Поля участника в API: `name`, `person`, `level`, `email`, `country`, `city`, `street`, `house_number`, `product`, `where_my_money`, `created_at`, `updated_at`, `is_deleted`.
+
+- При **создании и обновлении** `product` передаётся массивом ID продуктов.
+- В **ответах** `GET /chain_info/` и `GET /chain_list/` поле `product` возвращается вложенными объектами только активных продуктов.
+- `where_my_money` доступно только для чтения через API. Задолженность изменяется администратором, в том числе массовым действием «Задолженность снята!».
+- Иерархия `level` проверяется на циклы: участник не может быть родителем самому себе или потомком собственного потомка.
 
 #### Пользователи
 
@@ -314,11 +325,13 @@ Authorization: Bearer <access_token>
 | `POST` | `/users/create_user/` | Без авторизации | Регистрация |
 | `GET`, `PUT`, `PATCH` | `/users/update_user/{id}/` | Авторизованный | Просмотр/изменение своей записи |
 | `GET` | `/users/info_user/{id}/` | Авторизованный | Данные своей записи |
-| `DELETE` | `/users/delete_user/{id}/` | Авторизованный | Удаление своей записи |
+| `DELETE` | `/users/delete_user/{id}/` | Авторизованный | Soft delete своей записи (`is_deleted=True`, `is_active=False`) |
 
 > В `update_user`, `info_user` и `delete_user` queryset ограничен `request.user.id`, поэтому `{id}` должен совпадать с ID текущего пользователя — иначе вернётся `404`.
 
 Поля регистрации: `username`, `full_name`, `email`, `phone_number`, `password` (минимум 8 символов). Поле `is_employer` через API не задаётся и по умолчанию равно `false` — сотрудника назначает администратор.
+
+При обновлении пароль передаётся в поле `password` и сохраняется через `set_password()` — в БД попадает только хеш. После soft delete пользователь деактивируется (`is_active=False`), поэтому существующий JWT-токен перестаёт проходить аутентификацию.
 
 #### Документация
 
@@ -347,11 +360,12 @@ GET /retail_chain/product_list/?limit=20&offset=0
 }
 ```
 
-Фильтрация доступна по точному значению `name`:
+Фильтрация доступна по точному значению `name`, а для участников сети — ещё и по `city`:
 
 ```http
 GET /retail_chain/product_list/?name=Товар_1
 GET /retail_chain/chain_list/?name=Первый%20участник
+GET /retail_chain/chain_list/?city=Москва
 ```
 
 ### Коды ответов
@@ -413,20 +427,27 @@ cp .env.sample .env
 Copy-Item .env.sample .env
 ```
 
-Заполните `.env`:
+Отредактируйте `.env` под своё окружение:
 
 ```dotenv
-SECRET_KEY=your-secret-key
+SECRET_KEY=change-me
 DEBUG=True
 ALLOWED_HOSTS=localhost,127.0.0.1
+CORS_ALLOWED_ORIGINS=http://localhost:3000
 
 NAME=retail_chain
 USER=postgres
-PASSWORD=your-postgres-password
+PASSWORD=postgres
 HOST=localhost
 PORT=5432
 
 ATOMIC_REQUESTS=True
+```
+
+Сгенерировать `SECRET_KEY`:
+
+```bash
+python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
 ```
 
 | Переменная | Обязательна | По умолчанию | Назначение |
@@ -434,24 +455,28 @@ ATOMIC_REQUESTS=True
 | `SECRET_KEY` | Да | — | Секретный ключ Django |
 | `DEBUG` | Нет | `False` | Режим отладки (`True`/`False`) |
 | `ALLOWED_HOSTS` | Нет | `localhost,127.0.0.1` | Разрешённые хосты (через запятую) |
+| `CORS_ALLOWED_ORIGINS` | Нет | `[]` | Источники, которым разрешены CORS-запросы (через запятую) |
 | `NAME` | Да | — | Имя базы данных |
 | `USER` | Да | — | Пользователь PostgreSQL |
 | `PASSWORD` | Да | — | Пароль PostgreSQL |
 | `HOST` | Да | — | Хост PostgreSQL |
 | `PORT` | Да | — | Порт PostgreSQL |
 | `ATOMIC_REQUESTS` | Да | — | Обёртка запросов в транзакцию (`True`/`False`) |
-| `HOST_NAME` | Нет | — | В текущей версии не используется |
-| `REDIS_LOCATION` | Нет | — | В текущей версии не используется |
 
-> **Важно:** пустые значения `DEBUG` и `ATOMIC_REQUESTS` недопустимы — environs воспримет их как ошибку валидации. Укажите явно `True` или `False`.
+> `.env.sample` уже содержит рабочие значения для локального запуска. Обязательно замените `SECRET_KEY` и пароль PostgreSQL. Пустые значения `DEBUG` и `ATOMIC_REQUESTS` недопустимы — environs воспримет их как ошибку валидации.
 
 ### 5. Миграции
 
-В репозитории нет готовых файлов миграций, поэтому сначала нужно создать их, затем применить:
+Миграции уже хранятся в репозитории — достаточно применить их:
+
+```bash
+uv run python manage.py migrate
+```
+
+Если вы меняли модели, создайте новую миграцию:
 
 ```bash
 uv run python manage.py makemigrations users retail_chain
-uv run python manage.py migrate
 ```
 
 ### 6. Заполнение тестовыми данными (необязательно)
@@ -518,14 +543,14 @@ curl http://127.0.0.1:8000/retail_chain/product_list/ \
 uv run python manage.py test
 ```
 
-Тестами покрыты создание, чтение, обновление и soft delete продуктов и участников сети, а также регистрация, изменение, просмотр и удаление пользователя (всего 14 тестов).
+Тестами покрыты CRUD и soft delete продуктов и участников сети, восстановление записей, уникальность имён среди активных записей, фильтрация, проверка иерархии, регистрация, просмотр, изменение и удаление пользователя, а также хеширование пароля и права доступа (всего 26 тестов).
 
 Тесты используют настройки PostgreSQL из `.env`, поэтому:
 
 - PostgreSQL должен быть запущен;
-- у пользователя БД должно быть право создавать тестовую базу (по умолчанию Django создаёт `test_retail_chain`).
+- у пользователя БД должно быть право создавать тестовую базу (при `NAME=retail_chain` Django создаёт `test_retail_chain`).
 
-Зависимость `pytest` объявлена в проекте, но `pytest-django` не настроен — для запуска тестов используйте встроенный test runner Django.
+Дополнительно в CI (GitHub Actions) автоматически запускаются `ruff check .` и `python manage.py test` на PostgreSQL.
 
 ---
 
@@ -533,23 +558,27 @@ uv run python manage.py test
 
 Доступна по `/admin/` для пользователей с `is_staff=True`.
 
-- **Участники сети**: список с фильтрами по `city` и `is_deleted`, поиск по `city`; действие **«Задолженность снята!»** обнуляет `where_my_money` у выбранных записей.
-- **Продукты**: поиск по `name`.
-- **Пользователи**: поиск и фильтр по `email`.
+- **Участники сети**: фильтры по `country`, `city` и `is_deleted`, поиск по `name`, `city`, `email`; действие **«Задолженность снята!»** обнуляет `where_my_money` у выбранных записей.
+- **Продукты**: поиск по `name`, фильтр по `is_deleted`.
+- **Пользователи**: поиск по `email`, `full_name`, `username`; фильтры по `is_employer`, `is_active`, `is_staff`, `is_deleted`.
 
 ---
 
 ## Важные примечания
 
-- **Миграции не хранятся в репозитории.** Перед первым запуском обязательно выполните `makemigrations`, как показано выше.
-- **Soft Delete** реализован для `Product` и `ChainLink`. Пользовательский эндпоинт `DELETE /users/delete_user/{id}/` в текущей реализации удаляет запись физически, несмотря на наличие поля `is_deleted`.
-- **Поле `where_my_money` доступно для записи через API** — отдельного ограничения на изменение задолженности в сериализаторе нет.
-- **Не все поля моделей доступны через API.** `Product.preview`, а также `ChainLink.country`, `ChainLink.street`, `ChainLink.house_number` и `ChainLink.updated_at` не включены в сериализаторы; их можно редактировать через админ-панель.
+- **Миграции хранятся в репозитории.** Для первого запуска достаточно выполнить `migrate`.
+- **Soft Delete** реализован для `Product`, `ChainLink` и `CustomUser`. Для пользователя дополнительно выставляется `is_active=False`, поэтому существующий JWT-токен перестаёт проходить аутентификацию.
+- **Поле `where_my_money` доступно только для чтения через API.** Изменять задолженность может администратор, в том числе массовым действием в админ-панели.
+- **Поля `is_deleted`, `created_at` и `updated_at` доступны только для чтения.** Удаление и восстановление выполняются отдельными эндпоинтами.
+- **Все содержательные поля моделей доступны через API**, включая `Product.preview`, `ChainLink.country`, `ChainLink.street`, `ChainLink.house_number` и `ChainLink.updated_at`.
 - **`is_employer` не задаётся при регистрации.** Новый пользователь не получит доступ к эндпоинтам `retail_chain`, пока администратор не включит ему этот признак.
-- **Redis и Pillow** объявлены в зависимостях, но в коде не используются.
+- **Уникальность названий действует только среди активных записей.** После soft delete имя можно использовать повторно.
+- **Иерархия участников проверяется на циклы** — участник не может быть родителем самому себе или своему предку.
+- **CORS настраивается через `CORS_ALLOWED_ORIGINS`.** Если переменная пуста, CORS-заголовки не добавляются.
+- **Неиспользуемые зависимости удалены.** В проекте остались только библиотеки, которые действительно используются.
 
 ---
 
 ## Лицензия
 
-Проект распространяется под лицензией **MIT**.
+Проект распространяется под лицензией **MIT**. Полный текст — в файле [LICENSE](LICENSE).

@@ -5,7 +5,7 @@ from retail_chain.models import ChainLink, Product
 
 @admin.register(ChainLink)
 class ChainAdmin(admin.ModelAdmin):
-    """Отображение модели звена торговой сети в админ панели."""
+    """Отображение модели звена торговой сети в админ-панели."""
 
     list_display = (
         "name",
@@ -20,33 +20,32 @@ class ChainAdmin(admin.ModelAdmin):
     )
 
     list_filter = (
+        "country",
         "city",
         "is_deleted",
     )
-    search_fields = ("city",)
-    readonly_fields = ["created_at", "updated_at"]
+    search_fields = ("name", "city", "email")
+    readonly_fields = ("created_at", "updated_at")
 
+    @admin.action(description="Задолженность снята!")
     def debt_closed(self, request, queryset):
         """Снятие задолженности."""
-
         count = queryset.update(where_my_money=0)
         self.message_user(request, f"Сняли задолженность у {count} участников.")
 
-    debt_closed.short_description = "Задолженность снята!"
     actions = [debt_closed]
 
 
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
-    """Отображение продукта в админ панели."""
+    """Отображение продукта в админ-панели."""
 
     list_display = [
         "name",
-        "description",
         "price",
         "created_at",
         "is_deleted",
     ]
-
+    list_filter = ("is_deleted",)
     search_fields = ("name",)
-    readonly_fields = ["created_at", "updated_at"]
+    readonly_fields = ("created_at", "updated_at")

@@ -1,11 +1,6 @@
 from django.urls import path
 
-from users.views import (
-    CreateCustomUser,
-    CustomUserDetail,
-    DeleteCustomUser,
-    UpdateCustomUser
-)
+from users.views import CreateCustomUser, CustomUserDetail, DeleteCustomUser, UpdateCustomUser
 
 app_name = "users"
 

@@ -1,9 +1,9 @@
-from django_filters.rest_framework import DjangoFilterBackend
 from django.shortcuts import get_object_or_404
+from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.generics import CreateAPIView, DestroyAPIView, ListAPIView, RetrieveAPIView, UpdateAPIView
 
 from retail_chain.models import ChainLink, Product
-from retail_chain.serializers import ChainSerializer, ProductSerializer
+from retail_chain.serializers import ChainReadSerializer, ChainSerializer, ProductSerializer
 from users.permissions import ActiveUserPermission
 
 from .services import RestoreChain, RestoreProduct  # noqa: F401
@@ -33,7 +33,6 @@ class InfoProduct(RetrieveAPIView):
     """Подробная информация продукта."""
 
     serializer_class = ProductSerializer
-    filter_backends = [DjangoFilterBackend]
     permission_classes = [ActiveUserPermission]
 
     def get_object(self):
@@ -63,12 +62,11 @@ class DeleteProduct(DestroyAPIView):
 
     def perform_destroy(self, instance):
         """Установка статуса "на удаление"."""
-
         instance.is_deleted = True
-        instance.save()
+        instance.save(update_fields=["is_deleted"])
 
     def get_queryset(self):
-        return Product.objects.all()
+        return Product.objects.filter(is_deleted=False)
 
 
 class CreateChain(CreateAPIView):
@@ -95,36 +93,33 @@ class InfoChain(RetrieveAPIView):
     """Подробная информация элемента торговой цепи."""
 
     permission_classes = [ActiveUserPermission]
-    serializer_class = ChainSerializer
-    filter_backends = [DjangoFilterBackend]
+    serializer_class = ChainReadSerializer
 
     def get_queryset(self):
-        queryset = (
-            ChainLink.objects.select_related("person")
-            .select_related("level")
+        return (
+            ChainLink.objects.select_related("person", "level")
             .prefetch_related("product")
             .filter(is_deleted=False)
         )
-        return queryset
 
 
 class ListChain(ListAPIView):
     """Список элементов торговой цепи."""
 
     permission_classes = [ActiveUserPermission]
-    serializer_class = ChainSerializer
+    serializer_class = ChainReadSerializer
     filter_backends = [DjangoFilterBackend]
     filterset_fields = [
         "name",
+        "city",
     ]
 
     def get_queryset(self):
-        queryset = (
+        return (
             ChainLink.objects.select_related("person", "level")
             .prefetch_related("product")
             .filter(is_deleted=False)
         )
-        return queryset
 
 
 class DeleteChain(DestroyAPIView):
@@ -135,9 +130,8 @@ class DeleteChain(DestroyAPIView):
 
     def perform_destroy(self, instance):
         """Установка статуса "на удаление"."""
-
         instance.is_deleted = True
-        instance.save()
+        instance.save(update_fields=["is_deleted"])
 
     def get_queryset(self):
-        return ChainLink.objects.all()
+        return ChainLink.objects.filter(is_deleted=False)

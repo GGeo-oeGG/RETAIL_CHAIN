@@ -1,6 +1,7 @@
 from django.core.management.base import BaseCommand
+
+from retail_chain.models import ChainLink, Product
 from users.models import CustomUser
-from retail_chain.models import Product, ChainLink
 
 
 class Command(BaseCommand):
@@ -44,5 +45,5 @@ class Command(BaseCommand):
                 self.stdout.write(f'Присвоены товары участнику "{link}"')
 
             self.stdout.write("Заполнение БД успешно завершилось!")
-
-        self.stdout.write("Команда уже применялась, повторный запуск приведет к ошибкам!")
+        else:
+            self.stdout.write("Команда уже применялась, повторный запуск пропущен.")
